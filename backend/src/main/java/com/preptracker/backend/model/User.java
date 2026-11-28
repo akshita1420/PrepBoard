@@ -37,6 +37,9 @@ public class User {
     // Show the pixel car banner (via the desktop helper, or on this PC) at notificationTime and 9 pm.
     private Boolean desktopNudge;
 
+    // Email the daily nudge (own time and 9 pm). Null = on, so existing accounts keep getting emails.
+    private Boolean emailNudge;
+
     // BCrypt hash of the user's password. Never sent to the browser.
     @JsonIgnore
     private String passwordHash;

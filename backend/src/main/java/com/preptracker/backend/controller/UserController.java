@@ -85,7 +85,7 @@ public class UserController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
-    public record NudgeRequest(String time, Boolean desktop, String timezone) {}
+    public record NudgeRequest(String time, Boolean desktop, String timezone, Boolean email) {}
 
     // 6. Save the daily nudge time and whether to show the desktop car banner
     @PutMapping("/{id}/nudge")
@@ -100,6 +100,7 @@ public class UserController {
                         }
                     }
                     if (request.desktop() != null) user.setDesktopNudge(request.desktop());
+                    if (request.email() != null) user.setEmailNudge(request.email());
                     if (request.timezone() != null && !request.timezone().isBlank()) {
                         try {
                             user.setTimezone(java.time.ZoneId.of(request.timezone()).getId());

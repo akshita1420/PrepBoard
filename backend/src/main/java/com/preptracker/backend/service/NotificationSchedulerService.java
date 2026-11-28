@@ -147,12 +147,16 @@ public class NotificationSchedulerService {
                     desktopNudgeService.show("COMPLETE LEETCODE", (compulsory && !ownTime ? "9 PM CHECK - " : "") + nudgeSubtitle(remaining));
                 }
 
-                sendEmail(
-                        user.getEmail(),
-                        "PrepTracker: Daily prep nudge",
-                        "Hey " + user.getName() + ",\n\nYour daily prep reminder is here. You still have " + remaining
-                                + " LeetCode problem(s) left today. Open your dashboard and keep the streak alive."
-                );
+                // Email can be switched off in the nudge panel (null = on).
+                if (!Boolean.FALSE.equals(user.getEmailNudge())) {
+                    sendEmail(
+                            user.getEmail(),
+                            "prepboard: daily prep nudge",
+                            "Hey " + user.getName() + ",\n\nYour daily prep reminder is here. You still have " + remaining
+                                    + " LeetCode problem(s) left today. Open your dashboard and keep the streak alive.\n\n"
+                                    + "(Turn these emails off in prepboard: overview > nudge > email.)"
+                    );
+                }
 
                 if (pushNotificationService != null) {
                     pushNotificationService.sendToUser(user.getId(), "Daily prep nudge", "Complete LeetCode: " + nudgeSubtitle(remaining) + ".");

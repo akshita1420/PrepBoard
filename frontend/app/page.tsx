@@ -24,6 +24,7 @@ import {
   Laptop,
   Settings,
   ExternalLink,
+  Mail,
 } from "lucide-react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -37,6 +38,7 @@ interface User {
   leetcodeConnected?: boolean;
   notificationTime?: string | null;
   desktopNudge?: boolean | null;
+  emailNudge?: boolean | null;
 }
 
 interface LeetCodeLog {
@@ -71,7 +73,13 @@ interface LeetCodeStats {
   submissionCalendar?: string;
 }
 
-type ViewId = "Overview" | "Problems" | "Calendar" | "Contests" | "Profiles";
+type ViewId = "Overview" | "Problems" | "Calendar" | "Contests" | "Profiles" | "Habits";
+
+interface HabitItem {
+  id: number;
+  name: string;
+  target: number;
+}
 
 interface ProfileStats {
   platform: string;
@@ -574,6 +582,16 @@ export default function Home() {
   const [registeredContests, setRegisteredContests] = useState<string[]>([]);
   const [ratingHover, setRatingHover] = useState<number | null>(null);
 
+  // Habits: rows = habits, columns = days of the shown month; ticks keyed "habitId|yyyy-mm-dd".
+  const [habits, setHabits] = useState<HabitItem[]>([]);
+  const [habitTicks, setHabitTicks] = useState<Record<string, number>>({});
+  const [habitMonth, setHabitMonth] = useState(() => { const t = new Date(); return { y: t.getFullYear(), m: t.getMonth() }; });
+  const [newHabitName, setNewHabitName] = useState("");
+  const [newHabitTarget, setNewHabitTarget] = useState(1);
+  const [habitError, setHabitError] = useState("");
+  const [confirmDeleteHabit, setConfirmDeleteHabit] = useState<number | null>(null);
+  const habitScrollRef = useRef<HTMLDivElement>(null);
+
   // Connected coding profiles
   const [profiles, setProfiles] = useState<ProfileStats[]>([]);
   const [profilesLoading, setProfilesLoading] = useState(false);
@@ -605,6 +623,21 @@ export default function Home() {
       if (me) fetchProfiles(me.id);
     }
   }, [activeNav]);
+
+  // Habits load when the page opens and whenever the shown month changes.
+  useEffect(() => {
+    if (activeNav !== "Habits") return;
+    const me = JSON.parse(localStorage.getItem("preptracker_user") || "null");
+    if (me) fetchHabits(me.id, habitMonth.y, habitMonth.m);
+  }, [activeNav, habitMonth]);
+
+  // Keep today's column in view when the grid is wider than the screen.
+  useEffect(() => {
+    if (activeNav !== "Habits") return;
+    const box = habitScrollRef.current;
+    const today = box?.querySelector<HTMLElement>("th.today");
+    if (box && today) box.scrollLeft = Math.max(0, today.offsetLeft - box.clientWidth / 2);
+  }, [activeNav, habitMonth, habits.length]);
 
   // Connect LeetCode (full history import)
   const [connectOpen, setConnectOpen] = useState(false);
@@ -821,6 +854,66 @@ export default function Home() {
     }
   };
 
+  const fetchHabits = async (userId: number, y: number, m: number) => {
+    const from = getLocalDateKey(new Date(y, m, 1));
+    const to = getLocalDateKey(new Date(y, m + 1, 0));
+    try {
+      const res = await apiFetch(`${API_BASE}/api/v1/users/${userId}/habits?from=${from}&to=${to}`);
+      if (!res.ok) return;
+      const body: { habits: HabitItem[]; checks: { habitId: number; day: string; count: number }[] } = await res.json();
+      setHabits(body.habits);
+      setHabitTicks(Object.fromEntries(body.checks.map((c) => [`${c.habitId}|${c.day}`, c.count])));
+    } catch { /* backend may be offline */ }
+  };
+
+  // Tapping a box adds one tick; past the daily target it goes back to empty.
+  const tickHabit = async (habit: HabitItem, day: string) => {
+    if (!currentUser) return;
+    const key = `${habit.id}|${day}`;
+    const before = habitTicks[key] ?? 0;
+    const next = before >= habit.target ? 0 : before + 1;
+    setHabitTicks((t) => ({ ...t, [key]: next }));
+    try {
+      const res = await apiFetch(`${API_BASE}/api/v1/users/${currentUser.id}/habits/${habit.id}/days/${day}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ count: next }),
+      });
+      if (!res.ok) setHabitTicks((t) => ({ ...t, [key]: before }));
+    } catch {
+      setHabitTicks((t) => ({ ...t, [key]: before }));
+    }
+  };
+
+  const addHabit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser || !newHabitName.trim()) return;
+    setHabitError("");
+    try {
+      const res = await apiFetch(`${API_BASE}/api/v1/users/${currentUser.id}/habits`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newHabitName.trim(), target: newHabitTarget }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) { setHabitError(body?.error ?? "Couldn't add the habit."); return; }
+      setHabits((list) => [...list, body]);
+      setNewHabitName("");
+      setNewHabitTarget(1);
+    } catch {
+      setHabitError("Cannot reach the server.");
+    }
+  };
+
+  const deleteHabit = async (habitId: number) => {
+    if (!currentUser) return;
+    setConfirmDeleteHabit(null);
+    setHabits((list) => list.filter((h) => h.id !== habitId));
+    try {
+      await apiFetch(`${API_BASE}/api/v1/users/${currentUser.id}/habits/${habitId}`, { method: "DELETE" });
+    } catch { /* backend may be offline */ }
+  };
+
   const fetchProfiles = async (userId: number, refresh = false) => {
     setProfilesLoading(true);
     try {
@@ -979,7 +1072,7 @@ export default function Home() {
   };
 
   // Saves the nudge time and/or the desktop car setting on the backend, which fires the nudge.
-  const saveNudgeToBackend = async (change: { time?: string; desktop?: boolean }, id = currentUser?.id) => {
+  const saveNudgeToBackend = async (change: { time?: string; desktop?: boolean; email?: boolean }, id = currentUser?.id) => {
     if (!id) return null;
     try {
       const res = await apiFetch(`${API_BASE}/api/v1/users/${id}/nudge`, {
@@ -1389,6 +1482,7 @@ export default function Home() {
     { id: "Problems", file: "problems.tsx" },
     { id: "Calendar", file: "calendar.tsx" },
     { id: "Contests", file: "contests.tsx" },
+    { id: "Habits", file: "habits.tsx" },
     { id: "Profiles", file: "profiles.tsx" },
   ];
 
@@ -2223,6 +2317,47 @@ export default function Home() {
         .r-last text { fill: var(--text); font-size: 12px; font-family: var(--font-code); }
         .overview-contests { margin-top: 16px; }
 
+        /* ── Habits ────────────────────────────────────────── */
+        .hb-panel { padding: 0; }
+        .hb-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
+        .hb-month { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; }
+        .hb-month span { min-width: 140px; text-align: center; }
+        .hb-add { display: flex; align-items: center; gap: 8px; }
+        .hb-add input { width: 210px; background: #0f0f0d; border: 1px solid var(--line); border-radius: 5px; padding: 7px 10px; color: var(--text); font-size: 12.5px; outline: none; }
+        .hb-add input:focus { border-color: rgba(242,180,60,.5); }
+        .hb-target { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--mute); }
+        .hb-target select { background: #0f0f0d; border: 1px solid var(--line); border-radius: 5px; color: var(--text); font-size: 12px; padding: 6px 4px; color-scheme: dark; }
+        .hb-panel .pf-error { padding: 8px 18px 0; }
+        .hb-scroll { overflow-x: auto; }
+        .hb-grid { border-collapse: collapse; font-size: 12px; min-width: 100%; }
+        .hb-grid th, .hb-grid td { border: 1px solid var(--line-soft); padding: 0; text-align: center; }
+        .hb-grid thead th { padding: 6px 0; min-width: 30px; font-weight: 500; color: var(--mute); }
+        .hb-grid thead th.today { color: var(--amber); }
+        .hb-dow { display: block; font-size: 9.5px; opacity: .7; }
+        .hb-day { display: block; font-size: 11.5px; }
+        .hb-grid .weekend { background: rgba(255,255,255,0.012); }
+        .hb-grid td.today, .hb-grid th.today { background: rgba(242,180,60,0.06); box-shadow: inset 1px 0 0 rgba(242,180,60,.35), inset -1px 0 0 rgba(242,180,60,.35); }
+        .hb-name-col { position: sticky; left: 0; z-index: 2; background: #141412; text-align: left !important; min-width: 190px; padding: 0 10px !important; }
+        thead .hb-name-col { color: var(--mute); font-weight: 500; }
+        tbody .hb-name-col { font-size: 13px; font-weight: 600; color: var(--text); border-left: none; border-right: 1px solid var(--line); }
+        .hb-name-cell { display: flex; align-items: center; gap: 8px; height: 36px; }
+        .hb-name { flex: 1; display: inline-flex; align-items: center; gap: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .hb-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 4px; background: rgba(242,180,60,.15); color: var(--amber); font-size: 10.5px; }
+        .hb-del { background: transparent; border: none; color: var(--mute); padding: 2px; opacity: 0; transition: opacity .2s, color .2s; display: grid; place-items: center; }
+        tr:hover .hb-del, .hb-del:focus-visible { opacity: 1; }
+        .hb-del:hover { color: var(--red); }
+        .hb-confirm { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; color: var(--red); }
+        .hb-confirm button { background: transparent; border: 1px solid var(--line); border-radius: 4px; color: var(--dim); font-size: 11px; padding: 1px 6px; }
+        .hb-confirm button:first-of-type:hover { color: var(--red); border-color: rgba(240,118,107,.5); }
+        .hb-box { width: 22px; height: 22px; margin: 7px 4px; border-radius: 5px; border: 1.5px solid var(--line); background: linear-gradient(to top, rgba(242,180,60,.45) var(--fill), transparent var(--fill)); color: #0c0c0b; font-size: 10.5px; font-weight: 800; display: inline-grid; place-items: center; transition: border-color .15s, transform .12s, background .2s; }
+        .hb-box:hover:not(:disabled) { border-color: rgba(242,180,60,.7); transform: scale(1.08); }
+        .hb-box:active:not(:disabled) { transform: scale(.92); }
+        .hb-box.part { border-color: rgba(242,180,60,.6); color: var(--text); }
+        .hb-box.done { background: var(--green); border-color: var(--green); animation: tick .3s cubic-bezier(.2,.8,.2,1); }
+        .hb-box:disabled { opacity: .25; cursor: default; }
+        .hb-stat-col { min-width: 56px; }
+        .hb-stat { font-size: 12px; color: var(--dim); padding: 0 8px !important; white-space: nowrap; }
+
         /* ── Profiles ──────────────────────────────────────── */
         .donut { display: block; flex-shrink: 0; }
         .donut-track { fill: none; stroke: var(--line-soft); stroke-width: 12; }
@@ -2341,6 +2476,9 @@ export default function Home() {
           .p-day .log-row { grid-template-columns: 12px 54px minmax(0, 1fr) auto; }
           .contest-grid { grid-template-columns: 1fr; }
           .pf-row-main { grid-template-columns: 26px minmax(0, 1fr) auto; }
+          .hb-name-col { min-width: 130px; }
+          .hb-add { width: 100%; }
+          .hb-add input { flex: 1; width: auto; min-width: 0; }
           .pf-row-url { display: none; }
           .pf-search { padding-left: 0; }
           .pf-bar-row { grid-template-columns: 90px 1fr 48px; }
@@ -2787,6 +2925,17 @@ export default function Home() {
                       </button>
                     </div>
                     <div className="nudge-row">
+                      <div className="nudge-row-label"><Mail size={13} /> email</div>
+                      <button
+                        type="button"
+                        className={`nudge-switch${currentUser.emailNudge !== false ? " on" : ""}`}
+                        role="switch"
+                        aria-checked={currentUser.emailNudge !== false}
+                        aria-label="Email me the daily nudge"
+                        onClick={() => saveNudgeToBackend({ email: currentUser.emailNudge === false })}
+                      />
+                    </div>
+                    <div className="nudge-row">
                       <div className="nudge-row-label"><Car size={13} /> desktop car</div>
                       <span className="nudge-car-actions">
                         <button type="button" className="nudge-enable" onClick={previewDesktopNudge}>preview</button>
@@ -3109,6 +3258,133 @@ export default function Home() {
 
               </section>
             )}
+
+            {activeNav === "Habits" && (() => {
+              const daysInMonth = new Date(habitMonth.y, habitMonth.m + 1, 0).getDate();
+              const days = Array.from({ length: daysInMonth }, (_, i) => {
+                const date = new Date(habitMonth.y, habitMonth.m, i + 1);
+                return { n: i + 1, key: getLocalDateKey(date), dow: date.toLocaleDateString("en-US", { weekday: "narrow" }), weekend: date.getDay() === 0 || date.getDay() === 6 };
+              });
+              const todayKey = getLocalDateKey(now);
+              const ticks = (h: HabitItem, day: string) => habitTicks[`${h.id}|${day}`] ?? 0;
+              const doneToday = habits.filter((h) => ticks(h, todayKey) >= h.target).length;
+              // Current run of fully-done days, counting back from today (or yesterday if today isn't done yet).
+              const streakFor = (h: HabitItem) => {
+                let s = 0;
+                const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+                if (ticks(h, getLocalDateKey(d)) < h.target) d.setDate(d.getDate() - 1);
+                while ((habitTicks[`${h.id}|${getLocalDateKey(d)}`] ?? 0) >= h.target) { s++; d.setDate(d.getDate() - 1); }
+                return s;
+              };
+              const pastDays = days.filter((x) => x.key <= todayKey).length;
+              const monthLabel = new Date(habitMonth.y, habitMonth.m).toLocaleDateString("en-US", { month: "long", year: "numeric" }).toLowerCase();
+              const isThisMonth = habitMonth.y === now.getFullYear() && habitMonth.m === now.getMonth();
+              const shiftMonth = (delta: number) => setHabitMonth(({ y, m }) => { const d = new Date(y, m + delta, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
+              return (
+                <section className="view" key="habits">
+                  <div className="board-hero reveal" style={d(0)}>
+                    <p className="board-kicker">habits · {habits.length} tracked</p>
+                    <h1 className="board-title">
+                      <span className="board-count">{doneToday}/{habits.length}</span>
+                      done today.
+                    </h1>
+                    <p className="board-sub">Tap a box to tick it. Habits with a number need that many ticks to count as done, like 3 leetcode.</p>
+                  </div>
+
+                  <div className="panel hb-panel reveal" style={d(1)}>
+                    <div className="hb-toolbar">
+                      <div className="hb-month">
+                        <button type="button" className="planner-nav" onClick={() => shiftMonth(-1)} aria-label="Previous month"><ChevronLeft size={15} /></button>
+                        <span>{monthLabel}</span>
+                        <button type="button" className="planner-nav" onClick={() => shiftMonth(1)} aria-label="Next month"><ChevronRight size={15} /></button>
+                        {!isThisMonth && <button type="button" className="planner-today-btn" onClick={() => setHabitMonth({ y: now.getFullYear(), m: now.getMonth() })}>today</button>}
+                      </div>
+                      <form className="hb-add" onSubmit={addHabit}>
+                        <input value={newHabitName} onChange={(e) => setNewHabitName(e.target.value)} placeholder="new habit, e.g. dsa revision" maxLength={40} aria-label="New habit name" />
+                        <label className="hb-target" title="Ticks per day">
+                          ×
+                          <select value={newHabitTarget} onChange={(e) => setNewHabitTarget(Number(e.target.value))} aria-label="Daily target">
+                            {[1, 2, 3, 4, 5, 6, 8, 10].map((n) => <option key={n} value={n}>{n}</option>)}
+                          </select>
+                        </label>
+                        <button type="submit" className="pf-connect-btn" disabled={!newHabitName.trim()}><Plus size={12} /> add</button>
+                      </form>
+                    </div>
+                    {habitError && <p className="pf-error">{habitError}</p>}
+
+                    {habits.length === 0 ? (
+                      <p className="empty-note">{"// "}no habits yet. add one above.</p>
+                    ) : (
+                      <div className="hb-scroll" ref={habitScrollRef}>
+                        <table className="hb-grid">
+                          <thead>
+                            <tr>
+                              <th className="hb-name-col">habit</th>
+                              {days.map((x) => (
+                                <th key={x.key} className={`${x.key === todayKey ? "today" : ""}${x.weekend ? " weekend" : ""}`}>
+                                  <span className="hb-dow">{x.dow}</span>
+                                  <span className="hb-day">{x.n}</span>
+                                </th>
+                              ))}
+                              <th className="hb-stat-col">streak</th>
+                              <th className="hb-stat-col">month</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {habits.map((h) => {
+                              const fullDays = days.filter((x) => x.key <= todayKey && ticks(h, x.key) >= h.target).length;
+                              return (
+                                <tr key={h.id}>
+                                  <th className="hb-name-col" scope="row">
+                                    <div className="hb-name-cell">
+                                    <span className="hb-name">
+                                      {h.target > 1 && <b className="hb-badge">{h.target}</b>}
+                                      {h.name}
+                                    </span>
+                                    {confirmDeleteHabit === h.id ? (
+                                      <span className="hb-confirm">
+                                        delete?
+                                        <button type="button" onClick={() => deleteHabit(h.id)}>yes</button>
+                                        <button type="button" onClick={() => setConfirmDeleteHabit(null)}>no</button>
+                                      </span>
+                                    ) : (
+                                      <button type="button" className="hb-del" onClick={() => setConfirmDeleteHabit(h.id)} aria-label={`Delete ${h.name}`}><Trash2 size={12} /></button>
+                                    )}
+                                    </div>
+                                  </th>
+                                  {days.map((x) => {
+                                    const c = ticks(h, x.key);
+                                    const future = x.key > todayKey;
+                                    const done = c >= h.target;
+                                    return (
+                                      <td key={x.key} className={`${x.key === todayKey ? "today" : ""}${x.weekend ? " weekend" : ""}`}>
+                                        <button
+                                          type="button"
+                                          className={`hb-box${done ? " done" : c > 0 ? " part" : ""}`}
+                                          disabled={future}
+                                          onClick={() => tickHabit(h, x.key)}
+                                          aria-label={`${h.name}, ${x.key}: ${c} of ${h.target}`}
+                                          style={{ "--fill": `${(c / h.target) * 100}%` } as React.CSSProperties}
+                                        >
+                                          {done ? <Check size={12} strokeWidth={3.5} /> : h.target > 1 && c > 0 ? c : null}
+                                        </button>
+                                      </td>
+                                    );
+                                  })}
+                                  <td className="hb-stat">{streakFor(h)}d</td>
+                                  <td className="hb-stat">{pastDays ? Math.round((fullDays / pastDays) * 100) : 0}%</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                    <p className="planner-note">tap again past the target to clear a day · future days are locked</p>
+                  </div>
+                </section>
+              );
+            })()}
 
             {activeNav === "Profiles" && (() => {
               const totalSolved = profiles.reduce((s, p) => s + (p.solved || 0), 0);
