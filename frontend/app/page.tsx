@@ -589,6 +589,7 @@ export default function Home() {
   const [newHabitName, setNewHabitName] = useState("");
   const [newHabitTarget, setNewHabitTarget] = useState(1);
   const [habitError, setHabitError] = useState("");
+  const habitInputRef = useRef<HTMLInputElement>(null);
   const [confirmDeleteHabit, setConfirmDeleteHabit] = useState<number | null>(null);
   const habitScrollRef = useRef<HTMLDivElement>(null);
 
@@ -887,7 +888,12 @@ export default function Home() {
 
   const addHabit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser || !newHabitName.trim()) return;
+    if (!currentUser) return;
+    if (!newHabitName.trim()) {
+      setHabitError("Type a habit name in the box first, then press add.");
+      habitInputRef.current?.focus();
+      return;
+    }
     setHabitError("");
     try {
       const res = await apiFetch(`${API_BASE}/api/v1/users/${currentUser.id}/habits`, {
@@ -2325,6 +2331,7 @@ export default function Home() {
         .hb-add { display: flex; align-items: center; gap: 8px; }
         .hb-add input { width: 210px; background: #0f0f0d; border: 1px solid var(--line); border-radius: 5px; padding: 7px 10px; color: var(--text); font-size: 12.5px; outline: none; }
         .hb-add input:focus { border-color: rgba(242,180,60,.5); }
+        .hb-add-btn { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex-shrink: 0; cursor: pointer; }
         .hb-target { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--mute); }
         .hb-target select { background: #0f0f0d; border: 1px solid var(--line); border-radius: 5px; color: var(--text); font-size: 12px; padding: 6px 4px; color-scheme: dark; }
         .hb-panel .pf-error { padding: 8px 18px 0; }
@@ -3300,14 +3307,14 @@ export default function Home() {
                         {!isThisMonth && <button type="button" className="planner-today-btn" onClick={() => setHabitMonth({ y: now.getFullYear(), m: now.getMonth() })}>today</button>}
                       </div>
                       <form className="hb-add" onSubmit={addHabit}>
-                        <input value={newHabitName} onChange={(e) => setNewHabitName(e.target.value)} placeholder="new habit, e.g. dsa revision" maxLength={40} aria-label="New habit name" />
+                        <input ref={habitInputRef} value={newHabitName} onChange={(e) => { setNewHabitName(e.target.value); if (habitError) setHabitError(""); }} placeholder="type a habit name…" maxLength={40} aria-label="New habit name" />
                         <label className="hb-target" title="Ticks per day">
                           ×
                           <select value={newHabitTarget} onChange={(e) => setNewHabitTarget(Number(e.target.value))} aria-label="Daily target">
                             {[1, 2, 3, 4, 5, 6, 8, 10].map((n) => <option key={n} value={n}>{n}</option>)}
                           </select>
                         </label>
-                        <button type="submit" className="pf-connect-btn" disabled={!newHabitName.trim()}><Plus size={12} /> add</button>
+                        <button type="submit" className="pf-connect-btn hb-add-btn"><Plus size={12} /> add</button>
                       </form>
                     </div>
                     {habitError && <p className="pf-error">{habitError}</p>}
