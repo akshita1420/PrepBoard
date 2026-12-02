@@ -602,6 +602,7 @@ export default function Home() {
   const [lookupState, setLookupState] = useState<"idle" | "searching" | "error" | "connecting">("idle");
   const [lookupError, setLookupError] = useState("");
   const [hoveredDayIndex, setHoveredDayIndex] = useState<number | null>(null);
+  const [dayTipPos, setDayTipPos] = useState<{ left: number; top: number } | null>(null);
   const [selectedCalendarDay, setSelectedCalendarDay] = useState<string | null>(null);
 
   // Editor-style UI: command search, problems list filters, contribution graph hover
@@ -706,6 +707,15 @@ export default function Home() {
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, []);
+
+  // The week-chart tooltip is fixed to the window, so hide it when anything scrolls.
+  useEffect(() => {
+    if (hoveredDayIndex === null) return;
+    const hide = () => setHoveredDayIndex(null);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => { window.removeEventListener("scroll", hide, true); window.removeEventListener("resize", hide); };
+  }, [hoveredDayIndex]);
 
   // ── Ctrl/⌘+K focuses the jump-to search ─────────────────────────────────────
   useEffect(() => {
@@ -1639,6 +1649,19 @@ export default function Home() {
     setHeatHover({ key, x, y: below ? cell.bottom : cell.top, below });
   };
 
+  const showDayTip = (e: React.MouseEvent<HTMLElement>, i: number) => {
+    // Fixed to the window so the card can't clip it: beside the bar (right if there's room, else left), kept on screen.
+    const track = (e.currentTarget.querySelector(".bar-track") ?? e.currentTarget).getBoundingClientRect();
+    const w = Math.min(230, window.innerWidth - 16);
+    const gap = 10;
+    let left = track.right + gap;
+    if (left + w > window.innerWidth - 8) left = track.left - gap - w;
+    left = Math.min(Math.max(left, 8), window.innerWidth - 8 - w);
+    const top = Math.min(Math.max(track.top - 8, 8), window.innerHeight - 200);
+    setDayTipPos({ left, top });
+    setHoveredDayIndex(i);
+  };
+
   const d = (i: number) => ({ "--d": i } as React.CSSProperties);
 
   // Weekly/biweekly registration boxes + LeetCode-style rating chart (shown on overview and contests).
@@ -2114,7 +2137,7 @@ export default function Home() {
         .bar-day-name.today { color: var(--amber); }
         .bar-day-date { font-size: 10px; color: var(--mute); opacity: .7; margin-top: 1px; }
         .bar-day-date.today { color: var(--amber); opacity: 1; }
-        .day-tooltip { position: absolute; bottom: calc(100% + 26px); left: 50%; transform: translateX(-50%); width: 220px; background: #1a1a17; border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px; box-shadow: 0 18px 40px rgba(0,0,0,.6); z-index: 30; text-align: left; animation: pop .14s ease-out; }
+        .day-tooltip { position: fixed; width: min(230px, calc(100vw - 16px)); pointer-events: none; background: #1a1a17; border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px; box-shadow: 0 18px 40px rgba(0,0,0,.6); z-index: 200; text-align: left; animation: pop .14s ease-out; }
         .day-tooltip-title { font-size: 11px; color: var(--amber); margin-bottom: 6px; }
         .day-tooltip-list { display: flex; flex-direction: column; gap: 3px; max-height: 126px; overflow-y: auto; }
         .day-tooltip-item { font-size: 11.5px; color: var(--text); line-height: 1.35; }
@@ -2858,13 +2881,13 @@ export default function Home() {
                             <div
                               key={day}
                               className="bar-column"
-                              onMouseEnter={() => setHoveredDayIndex(i)}
+                              onMouseEnter={(e) => showDayTip(e, i)}
                               onMouseLeave={() => setHoveredDayIndex((idx) => (idx === i ? null : idx))}
                               onClick={() => !isFuture && openDay(weekDateKeys[i])}
                             >
                               <div className="bar-track">
-                                {hoveredDayIndex === i && (
-                                  <div className="day-tooltip">
+                                {hoveredDayIndex === i && dayTipPos && (
+                                  <div className="day-tooltip" style={{ left: dayTipPos.left, top: dayTipPos.top }}>
                                     <p className="day-tooltip-title">{dayLabel} · {dayQuestions.length} solved</p>
                                     {dayQuestions.length > 0 ? (
                                       <div className="day-tooltip-list">
